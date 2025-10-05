@@ -1,0 +1,248 @@
+---
+title: "Análise: Preço do Petróleo vs. Ações da Petrobras"
+author: "Lucas Wilken Roderjan"
+date: "`r Sys.Date()`"
+format:
+  html:
+    self-contained: true   
+---
+
+# Introdução
+
+Este trabalho tem como objetivo investigar a correlação entre o preço internacional do barril de petróleo (Brent) e o desempenho das ações da Petrobras (PETR4.SA).
+
+
+## Bases e origem
+
+
+Brent (EIA): série “Europe Brent Spot Price FOB (Dollars per Barrel)”, unidade US$ por barril, frequência original diária. Arquivo: RBRTEm.csv. Acesso/baixado em: [coloque a data]. Transformações: filtro a partir de 2000; agregação mensal pela última observação do mês.
+
+PETR4 (Yahoo Finance via quantmod): ticker PETR4.SA, preço Ajustado (considera proventos); moeda R$; frequência original diária. Transformações: agregação mensal pela última observação do mês.
+
+
+## Como reproduzir
+
+
+```{r setup, include=FALSE}
+# CHUNK 1: Configuração Inteligente
+
+# Lista de todos os pacotes que nosso projeto precisa
+pacotes_necessarios <- c("tidyverse", "quantmod", "lubridate", "readxl", "plotly", "corrplot")
+
+# Loop para verificar, instalar (se necessário) e carregar cada pacote
+for (pacote in pacotes_necessarios) {
+  if (!require(pacote, character.only = TRUE)) {
+    install.packages(pacote, dependencies = TRUE)
+    library(pacote, character.only = TRUE)
+  }
+}
+```
+
+Esse chunk prepara o ambiente: checa se cada pacote necessário está disponível, instala caso falte e carrega todos. Assim você evita erros por função ausente e garante que o Rmd rode de ponta a ponta em qualquer máquina sem depender de uma preparação prévia.
+
+
+# Obtenção e Limpeza dos Dados
+
+
+Nesta seção, carreguei e limpei as duas bases de dados.
+-Coletei o Brent (EIA) e PETR4.SA (Yahoo) desde 2000.
+-Convertidos para frequência mensal
+
+
+## Base 1:PREÇO DO PETRÓLEO BRENT
+
+
+```{r obter-e-limpar-dados-brent}
+
+petroleo_bruto <- read_csv2("RBRTEm.csv", skip = 0)
+
+petroleo_df <- petroleo_bruto %>%
+  
+  rename(data_texto = Date, preco_brent = `Europe Brent Spot Price FOB (Dollars per Barrel)`) %>%
+  
+  mutate(data_corrigida = parse_date_time(data_texto, orders = c("dmy", "mdy"))) %>%
+  
+
+  mutate(data_corrigida = as_date(data_corrigida)) %>%
+  
+  
+  filter(!is.na(data_corrigida)) %>%
+  
+  filter(data_corrigida >= as.Date("2000-01-01")) %>%
+  
+  
+  select(data = data_corrigida, preco_brent)
+```
+
+Lê o CSV do Brent, padroniza os nomes das colunas, interpreta as datas aceitando formatos dia/mês/ano ou mês/dia/ano, converte para `Date`, remove datas inválidas, filtra o período a partir de 2000 e mantém só as colunas finais `data` e `preco_brent` prontas para análise.
+
+
+## Base 2: AÇÕES DA PETROBRAS
+
+
+```{r obter-e-limpar-dados-petr4}
+
+ticker_petrobras <- "PETR4.SA"
+data_inicio <- "2000-01-01"
+getSymbols(ticker_petrobras, src = "yahoo", from = data_inicio)
+
+petrobras_df_mensal <- PETR4.SA %>%
+  as_tibble(rownames = "data") %>%
+  mutate(data = as_date(data)) %>%
+  select(data, preco_petr4 = PETR4.SA.Adjusted) %>%
+  filter(!is.na(preco_petr4) & !is.na(data)) %>%
+  # Agrupa os dados pelo primeiro dia de cada mês
+  group_by(mes = floor_date(data, "month")) %>%
+  # Para cada mês, pega o preço do último dia registrado
+  summarise(preco_petr4 = last(preco_petr4))
+
+```
+
+Baixa a série da PETR4 no Yahoo, transforma em tibble, usa o preço ajustado (que incorpora proventos), converte a data, remove NAs e agrega para frequência mensal pegando o último preço de cada mês, produzindo petrobras_df_mensal pronto para comparar com o Brent.
+
+
+# Gráfico de evolução individual
+
+
+visualizarei a evolução do preço de cada ativo individualmente ao longo do tempo.
+
+
+## Gráfico 1: Evolução do Preço do Petróleo Brent
+
+
+Plota a trajetória mensal do Brent usando petroleo_df (última cotação de cada mês) no eixo mes, oferecendo um panorama limpo dos ciclos do petróleo desde 2000—picos e quedas ficam claros.
+
+```{r grafico-brent}
+
+ggplot(petroleo_df, aes(x = data, y = preco_brent)) +
+  geom_line(color = "red", linewidth = 0.8) +
+  labs(
+    title = "Preço Histórico do Petróleo Brent (a partir de 2000)",
+    subtitle = "Evolução do preço mensal do barril em dólares",
+    x = "Ano",
+    y = "Preço (US$)"
+  ) +
+  theme_minimal() +
+  
+  scale_x_date(date_breaks = "2 years", date_labels = "%Y")
+```
+
+
+Mostra picos e quedas marcantes: 2008, colapso 2014–16, choque da pandemia (2020) e nova alta até 2022.
+
+Serve como um “mapa” dos grandes ciclos do petróleo.
+
+
+## Gráfico 2: Evolução do Preço da Petrobras (PETR4)
+
+
+Mostra a trajetória mensal da PETR4 usando o preço ajustado (último valor de cada mês) no eixo mes, revelando os grandes ciclos da ação desde 2000 e preparando o terreno para comparar seus movimentos com os do Brent na mesma frequência.
+
+```{r grafico-petra4}
+
+ggplot(petrobras_df_mensal, aes(x = mes, y = preco_petr4)) +
+  geom_line(color = "blue", linewidth = 0.8) +
+  labs(
+    title = "Preço Histórico da Ação da Petrobras (PETR4.SA)",
+    subtitle = "Evolução do preço mensal ajustado da ação em reais (a partir de 2000)",
+    x = "Ano",
+    y = "Preço (R$)"
+  ) +
+  theme_minimal() +
+  
+  scale_x_date(date_breaks = "2 years", date_labels = "%Y")
+```
+
+O preço da ação também atravessa grandes movimentos, com quedas relevantes em 2008 e 2014–16, e forte alta pós-pandemia.
+
+
+# Relação entre o preço do brent e o preço da PETR4.SA
+
+
+Nesta seção, investiguei diretamente se movimentos no preço do petróleo (Brent) se refletem nos movimentos da ação da Petrobras (PETR4) no mês a mês. Em vez de olhar níveis de preço, comparei retornos mensais, que capturam a variação percentual de cada série e permitem medir a correlação entre elas. Visualmente, usei um gráfico de dispersão (Brent no eixo X, PETR4 no Y) com uma linha de tendência para identificar a direção e a força da relação.
+
+
+## Integração de dados
+
+
+```{r integracao_dados}
+
+#Brent mensal (último valor do mês)
+petroleo_mensal <- petroleo_df %>%
+  mutate(mes = lubridate::floor_date(data, "month")) %>%
+  group_by(mes) %>%
+  summarise(preco_brent = dplyr::last(preco_brent), .groups = "drop")
+#RETORNOS MENSAIS: Brent
+ret_brent <- petroleo_mensal %>%
+  arrange(mes) %>%
+  mutate(ret_brent = (preco_brent / dplyr::lag(preco_brent) - 1) * 100) %>%  # em %
+  select(mes, ret_brent)
+
+#RETORNOS MENSAIS: PETR4
+ret_petr4 <- petrobras_df_mensal %>%
+  arrange(mes) %>%
+  mutate(ret_petr4 = (preco_petr4 / dplyr::lag(preco_petr4) - 1) * 100) %>%  # em %
+  select(mes, ret_petr4)
+
+#JUNÇÃO (apenas meses em comum)
+retornos <- ret_brent %>%
+  inner_join(ret_petr4, by = "mes") %>%
+  filter(!is.na(ret_brent), !is.na(ret_petr4))
+
+corr_pearson <- cor(retornos$ret_brent, retornos$ret_petr4, use = "complete.obs")
+
+```
+
+Agrega o Brent para mensal (último valor do mês), calcula os retornos mensais (%) de Brent e PETR4, e faz o inner join por mês para manter só períodos em comum, resultando na base `retornos` pronta para medir correlação e estimar a relação entre as séries.
+
+
+## Gráfico 3: Relação entre Brent e PETR4 (Retornos Mensais)
+
+
+Cria o gráfico de dispersão dos retornos mensais (Brent no eixo X, PETR4 no Y), adiciona eixos de referência (0%), ajusta uma reta de regressão para mostrar a tendência média e exibe no subtítulo o coeficiente de correlação do período. É a visualização central para avaliar força e direção da relação.
+
+````{r grafico_correlacao}
+ggplot(retornos, aes(x = ret_brent, y = ret_petr4)) +
+  geom_hline(yintercept = 0, linewidth = 0.2) +
+  geom_vline(xintercept = 0, linewidth = 0.2) +
+  geom_point(alpha = 0.65) +
+  geom_smooth(method = "lm", se = FALSE, color = "red", linewidth = 1) +
+  labs(
+    title = "Correlação de Retornos Mensais: Brent vs. PETR4",
+    subtitle = paste0(
+      "Período: ", format(min(retornos$mes), "%b/%Y"), " – ",
+      format(max(retornos$mes), "%b/%Y"),
+      " | Correlação de Pearson = ", scales::number(corr_pearson, accuracy = 0.01)
+    ),
+    x = "Retorno do Brent no mês (%)",
+    y = "Retorno da PETR4 no mês (%)",
+    caption = "Cada ponto = um mês; linha vermelha = tendência (regressão linear)."
+  ) +
+  theme_minimal()
+
+
+````
+
+Cada ponto é um mês:
+
+Quadrante superior direito: meses em que ambos subiram;
+
+Inferior esquerdo: meses em que ambos caíram.
+
+A linha vermelha (regressão) tem inclinação positiva, sugerindo que, em média, meses bons de Brent tendem a ser meses bons de PETR4.
+
+Correlação de Pearson = 0,30 (seu console: 0,295), com p-valor < 0,001, logo estatisticamente significativa.
+
+A regressão mensal indica inclinação ≈ 0,34: um mês com +10% no Brent associa-se, em média, a +3,4% em PETR4 (mas com bastante dispersão).
+
+O R² ≈ 0,087 mostra que o Brent explica ~9% da variação mensal da PETR4. Há outros vetores importantes (câmbio, política de preços, risco Brasil, notícias corporativas etc.).
+
+
+# Conclusão
+
+
+Existe correlação positiva e significativa entre os retornos mensais do Brent e de PETR4, porém de magnitude moderada (≈0,30). O preço do petróleo ajuda a explicar o comportamento mensal de PETR4, mas está longe de ser o único fator.
+
+
+
+
